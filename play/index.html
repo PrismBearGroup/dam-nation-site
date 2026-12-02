@@ -1,7 +1,7 @@
 <meta charset="utf-8">
 <title>Dam Clan</title>
 <script id="dcbeacon">/* 1 Nov 2026 (revival Phase 0): the page-open beacon (its own id: the headless tools take the game from the first bare script tag), sent before the 4 MB game parses: CrazyGames counts conversion from page visits, our session_start only from games that booted. The build scripts stamp BP (the portal: play, site or a portal name) and the version; the rules match Track in the game: dev plays, GameDistribution and Playgama send nothing. */
-(function(){ try{ var BP='site', V='0.44.1'; if(BP==='gamedistribution'||BP==='playgama')return; var app=BP==='play'; if(!/[?&]track=1/.test(location.search)&&!app&&(!/^https?:$/.test(location.protocol)||/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)))return;
+(function(){ try{ var BP='site', V='0.44.2'; if(BP==='gamedistribution'||BP==='playgama')return; var app=BP==='play'; if(!/[?&]track=1/.test(location.search)&&!app&&(!/^https?:$/.test(location.protocol)||/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)))return;
   var src=(location.search.match(/[?&]src=([a-z0-9_-]{1,12})/i)||[])[1], touch=('ontouchstart' in window)||navigator.maxTouchPoints>0, co='a'; try{ co=localStorage.getItem('damclan-cohort'); if(co!=='a'&&co!=='b'){ co=Math.random()<0.5?'a':'b'; localStorage.setItem('damclan-cohort',co); } }catch(e){ co='a'; }
   var body=JSON.stringify([{v:V+co+(touch?'t':''),portal:(BP||'web')+(src?'/'+src.toLowerCase():''),name:'page',ss:0,w:innerWidth,h:innerHeight,portrait:innerHeight>innerWidth?1:0}]), u='https://damclan-telemetry.fragrant-salad-9163.workers.dev/e';
   if(navigator.sendBeacon)navigator.sendBeacon(u,new Blob([body],{type:'text/plain'})); else fetch(u,{method:'POST',body:body,keepalive:true}).catch(function(){}); }catch(e){} })();</script>
@@ -822,7 +822,7 @@ const BASE_STORAGE=150, DAY_MS=1500, SAVE_KEY='dam-nation-save-v1', SAVE_BAK='da
 //  the app build swaps in AdMob + RevenueCat without touching game code.
 // =====================================================================
 const PREMIUM_KEY='dam-nation-premium';
-const VERSION='0.44.1';
+const VERSION='0.44.2';
 const AD_AFTER_DAMS=1, BUY_AFTER_DAMS=2;   // rivers dammed before the first ad, and before the offer
 const REVIEW_AFTER_DAMS=2, REVIEW_KEY='damclan-reviewed';
 function maybeAskReview(){ // Play's own sheet, once per install, on the dammed screen of the second river - before the ad, never after it
@@ -892,7 +892,7 @@ const Track={ q:[], t0:null, timer:null, sent:false, did:{}, taps:0, hand:0, vis
     addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'){ quit(); bye(); } });   /* quit is once a session: where the player was when they first left */
     addEventListener('pagehide',()=>{ quit(); bye(); }); } };
 // 0.44.1: what was on screen when the player first left (the 1-10 minute drop, METRICS-PLAN 1 Dec)
-function quitScreen(){ try{ if(g.lost)return 'lost'; if(awayReport)return 'away'; if(lvlSplash)return 'card'; if(popupTab)return 'menu'; if(typeof raidPillOn==='function'&&raidPillOn())return 'raid';
+function quitScreen(){ try{ if(g.lost)return 'lost'; if(awayReport)return 'away'; if(lvlSplash)return 'card'; if(popupTab)return 'menu'; if(g.events.some(e=>e.type==='raid')||(g.pending&&g.pending.type==='raid'))return 'raid'; if(g.raidAt!=null&&!g.complete)return 'clock';   /* 0.44.2: the arrival countdown was counted as 'raid' (13 of 23 quits on 0.44.1 were mostly the clock) */
   if(g.complete)return 'win'; const R=river(); if(g.sections.length<R.width)return quickBuildOn()&&!wallNow()?'wait':'gaps'; if(g.sections.some(x=>x.progress<1))return 'build'; return 'hold'; }catch(e){ return 'x'; } }
 const Ads={
   provider:'mock', premium:false, lastInterstitial:-1e9, MIN_GAP_MS:180000,
@@ -2889,10 +2889,10 @@ function quickBuild(x,y){
 // The passive player. Round fifteen: hands-off for 60-115 s, the guide text never changed, nothing
 // escalated, and 0 of 60 such runs won (Marcus, Priya, Sofia). Seconds of PLAY (pause and menus do not
 // count) since this page load, while only the pre-built section stands on river 1.
-const HINT_AT=6, FIRST_HINT_AT=2, FIRST_WALL_AUTO=8, HINT_OPEN_AT=15, AUTO_BUILD_AT=20, AUTO_BUILD_NEXT=17, FIRST_AUTO_AT=35, FIRST_BUILD=1; let hintClock=0, hintOpened=false, hintAt=null, hintGlow=false, helpHintAt=null, playSecs=0, helpClock=0;
+const HINT_AT=6, FIRST_HINT_AT=2, FIRST_WALL_AUTO=8, HINT_OPEN_AT=15, AUTO_BUILD_AT=20, AUTO_BUILD_NEXT=17, FIRST_AUTO_AT=28, NEW_RIVER_AUTO=8, FIRST_BUILD=1; let hintClock=0, hintOpened=false, hintAt=null, hintGlow=false, helpHintAt=null, playSecs=0, helpClock=0;
 // 20 s before the clan lays the first wall for a passive player (was 10), 12 s between walls after: the clan beat the player to
 // every wall and river 1 won itself at 45 s (crisis round, review/v54). A passive player still wins, at ~90 s.
-function autoBuildAt(){ if(firstDam())return (!Track.hand&&!autoWallAt)?FIRST_WALL_AUTO:FIRST_AUTO_AT;   /* 0.44.1: something happens by 8 s for a player who has not clicked */ return g.sections.length<=1?AUTO_BUILD_AT:AUTO_BUILD_NEXT; }   /* 0.43.0: on the first river the dam is the player's to build; the clan steps in after 35 s of no building */
+function autoBuildAt(){ if(firstDam())return (!Track.hand&&!autoWallAt)?FIRST_WALL_AUTO:FIRST_AUTO_AT;   /* 0.44.1: something happens by 8 s for a player who has not clicked */ return g.sections.length===0?NEW_RIVER_AUTO:g.sections.length===1?AUTO_BUILD_AT:AUTO_BUILD_NEXT; }   /* 0.44.2: a new river's first wall by 8 s - a passive player sat 20 s with nothing moving on arriving at river 2 (review/v60) */   /* 0.43.0: on the first river the dam is the player's to build; the clan steps in after 35 s of no building */
 const TOMORROW_AT=180;   // tomorrow is set up only after minute three of play (WP4)
 // 0.36.1: the clan builds without you. A player who has not tapped for AUTO_BUILD_AT seconds of play watches a builder
 // start the next wall from the clan's own wood, and the clock restarts (addSection resets it). It replaces the 15 s
