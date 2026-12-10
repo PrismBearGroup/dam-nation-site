@@ -1,7 +1,7 @@
 <meta charset="utf-8">
 <title>Dam Clan</title>
 <script id="dcbeacon">/* 1 Nov 2026 (revival Phase 0): the page-open beacon (its own id: the headless tools take the game from the first bare script tag), sent before the 4 MB game parses: CrazyGames counts conversion from page visits, our session_start only from games that booted. The build scripts stamp BP (the portal: play, site or a portal name) and the version; the rules match Track in the game: dev plays, GameDistribution and Playgama send nothing. */
-(function(){ try{ var BP='site', V='0.44.2'; if(BP==='gamedistribution'||BP==='playgama')return; var app=BP==='play'; if(!/[?&]track=1/.test(location.search)&&!app&&(!/^https?:$/.test(location.protocol)||/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)))return;
+(function(){ try{ var BP='site', V='0.50.0'; if(BP==='gamedistribution'||BP==='playgama')return; var app=BP==='play'; if(!/[?&]track=1/.test(location.search)&&!app&&(!/^https?:$/.test(location.protocol)||/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)))return;
   var src=(location.search.match(/[?&]src=([a-z0-9_-]{1,12})/i)||[])[1], touch=('ontouchstart' in window)||navigator.maxTouchPoints>0, co='a'; try{ co=localStorage.getItem('damclan-cohort'); if(co!=='a'&&co!=='b'){ co=Math.random()<0.5?'a':'b'; localStorage.setItem('damclan-cohort',co); } }catch(e){ co='a'; }
   var body=JSON.stringify([{v:V+co+(touch?'t':''),portal:(BP||'web')+(src?'/'+src.toLowerCase():''),name:'page',ss:0,w:innerWidth,h:innerHeight,portrait:innerHeight>innerWidth?1:0}]), u='https://damclan-telemetry.fragrant-salad-9163.workers.dev/e';
   if(navigator.sendBeacon)navigator.sendBeacon(u,new Blob([body],{type:'text/plain'})); else fetch(u,{method:'POST',body:body,keepalive:true}).catch(function(){}); }catch(e){} })();</script>
@@ -500,7 +500,7 @@ const PGStore={ m:{}, t:null, getItem(k){ return Object.prototype.hasOwnProperty
   later(){ clearTimeout(this.t); this.t=setTimeout(()=>this.flush(),1000); },
   flush(){ clearTimeout(this.t); this.t=null; try{ Portal.sdk.storage.set(['damclan'],[JSON.stringify(this.m)]).catch(()=>{}); }catch(e){} } };
 // every key the game owns, so a CrazyGames build can copy them into the Data module on first run there
-const LS_KEYS=['dam-nation-save-v1','dam-nation-save-v1-backup','dam-nation-premium','damclan-mute','damclan-music','damclan-reviewed','damclan-best','damclan-ach','damclan-cam','damclan-gauge','damclan-noflash','damclan-toasts','damclan-speed'];
+const LS_KEYS=['damclan-idle-v1','dam-nation-save-v1','dam-nation-save-v1-backup','dam-nation-premium','damclan-mute','damclan-music','damclan-reviewed','damclan-best','damclan-ach','damclan-cam','damclan-gauge','damclan-noflash','damclan-toasts','damclan-speed'];
 
 // CrazyGames puts a mute switch in its own chrome and requires the game to follow it. It takes
 // priority over the in-game Sound toggle and must never overwrite the player's own choice.
@@ -822,7 +822,7 @@ const BASE_STORAGE=150, DAY_MS=1500, SAVE_KEY='dam-nation-save-v1', SAVE_BAK='da
 //  the app build swaps in AdMob + RevenueCat without touching game code.
 // =====================================================================
 const PREMIUM_KEY='dam-nation-premium';
-const VERSION='0.44.2';
+const VERSION='0.50.0';
 const AD_AFTER_DAMS=1, BUY_AFTER_DAMS=2;   // rivers dammed before the first ad, and before the offer
 const REVIEW_AFTER_DAMS=2, REVIEW_KEY='damclan-reviewed';
 function maybeAskReview(){ // Play's own sheet, once per install, on the dammed screen of the second river - before the ad, never after it
@@ -4544,4 +4544,422 @@ if(typeof location!=='undefined'&&!PORTAL){ const q=new URLSearchParams(location
   if(q.has('skipintro'))g.seenHelp=true; }
 perf.queued=Math.round(performance.now()); _pumpImages();
 resize(); requestAnimationFrame(frame);
+</script>
+<script>// Economy for the idle game: shared by idle/idle.js (browser) and idle/econ-sim.js (node). Pure functions, no DOM.
+// Logs are money: the player spends them on upgrades or on the next wall of the dam. S.pk holds the clan's tricks (one picked a river).
+(function(root){
+const pk=(S,k)=>(S.pk&&S.pk[k])||0;
+const E={
+  tapBase:n=>(1+n)*Math.pow(1.05,n)*Math.pow(2,Math.floor(n/10)), tapCost:n=>10*Math.pow(1.42,n),
+  crewBase:c=>c*Math.pow(2,Math.floor(c/10)),   crewCost:c=>25*Math.pow(1.32,c-1),
+  spd:s=>Math.pow(1.25,s),                      spdCost:s=>150*Math.pow(2.6,s),
+  lodge:L=>1+0.2*L,                             lodCost:L=>400*Math.pow(3.1,L),
+  acorn:a=>1+0.25*a,
+  TRICK:1.5,                 // Strong jaws and Big family: x1.5 a pick
+  TAP_SHARE:0.10,            // each chop also pays this share of the clan's logs a second
+  crewRate:S=>E.crewBase(S.c)*E.spd(S.s)*E.lodge(S.L)*E.acorn(S.acorns||0)*Math.pow(E.TRICK,pk(S,'fam')),
+  tapValue:S=>E.tapBase(S.n)*E.lodge(S.L)*E.acorn(S.acorns||0)*Math.pow(E.TRICK,pk(S,'jaw'))+E.TAP_SHARE*E.crewRate(S),
+  wallX:S=>Math.pow(0.8,pk(S,'bld')),            // Master builders: walls 20% cheaper a pick
+  // river totals (logs to buy every wall of river r, 0-based), fitted by idle/econ-sim.js --fit; beyond the table each river costs RIVER_X more
+  TOTALS:[900,60000,8e5,5.2e6,3.8e7,1.1e8,2.7e8,6.1e8], RIVER_X:2.3,
+  total:r=>r<E.TOTALS.length?E.TOTALS[r]:E.TOTALS[E.TOTALS.length-1]*Math.pow(E.RIVER_X,r-E.TOTALS.length+1),
+  // Walls rise geometrically. River 1's first wall is a few chops (the last costs 40x the first). On every later river the first
+  // wall costs a little less than the bonus the last river paid, so the clan arrives able to build it at once.
+  FIRST_SHARE:0.27,
+  walls(r,width){ const sum=g=>{ let s=0; for(let i=0;i<width;i++)s+=Math.pow(g,i); return s; }; let g;
+    if(r===0)g=Math.pow(30,1/Math.max(1,width-1));
+    else { const want=E.total(r)/(E.FIRST_SHARE*E.total(r-1)); let lo=1, hi=20; for(let i=0;i<50;i++){ const m=(lo+hi)/2; if(sum(m)>want)hi=m; else lo=m; } g=Math.max(1.03,(lo+hi)/2); }
+    const p0=E.total(r)/sum(g); return Array.from({length:width},(_,i)=>p0*Math.pow(g,i)); },
+  acornsFor:r=>r<3?0:Math.round(Math.pow(r-2,1.6)),   // rivers dammed this run -> acorns on founding a new clan (3 dammed: 1, 4: 3, 5: 6, 6: 9, 8: 18)
+};
+if(typeof module!=='undefined')module.exports=E; else root.IdleEcon=E;
+})(typeof window!=='undefined'?window:globalThis);
+
+/* Dam Clan, the idle game (Dec 2026). Runs on top of index.html's valley, art, sound and effects and replaces the loop:
+   chop trees for LOGS, logs raise the dam wall by wall and buy upgrades, each river costs more, acorns carry over when
+   you found a new clan. The colony sim (jobs, research, raids, weather, levels) is switched off. Economy: idle/econ.js
+   (simulated by idle/econ-sim.js). Its own save key; the colony game's save is left alone. */
+(function(){
+if(typeof location!=='undefined'&&/[?&]classic\b/.test(location.search||''))return;   // ?classic: the colony game as it was at 0.44.2
+const E=window.IdleEcon;
+const KEY='damclan-idle-v1';
+const WALL_TYPE=['stick','mud','stone','stone','log','log'];
+const BOOST_MS=180000, OFFLINE_MIN_S=60, OFFLINE_SHARE=0.25, RIVER_BONUS=0.3, CRIT=0.06, CRIT_X=5, MAX_SHOWN=12;
+const CHOPS=3, FELL_X=3, REGROW_MS=7000;                       // the third chop fells a tree; it regrows
+const GOLD_EVERY=[45000,75000], GOLD_LIVE=14000, GOLD_SECS=40; // a golden tree: worth 40 s of everything, for 14 s
+const SHOW_JOBS=['build','wood','build','forage','build','mud','wood','build','stone','forage','build','wood','build','mud','build','stone'];
+const I=()=>g.idle;
+const boostOn=()=>I().boostUntil>Date.now();
+const boostX=()=>boostOn()?2:1;
+const crewRate=()=>E.crewRate(I());            // logs a second, before the boost
+const tapValue=()=>E.tapValue(I());
+const pkN=k=>(I().pk&&I().pk[k])||0;
+const critP=()=>CRIT+0.02*(I().k||0), critX=()=>CRIT_X*Math.pow(2,pkN('lck')), fellX=()=>FELL_X*Math.pow(2,pkN('tmb'));                                   // Lucky paw
+const goldX=()=>(1+0.25*(I().q||0))*Math.pow(2,pkN('gld')), goldGap=()=>Math.max(20000,(GOLD_EVERY[0]+Math.random()*(GOLD_EVERY[1]-GOLD_EVERY[0]))*Math.pow(0.93,I().q||0)*(g.river>=4?0.5:1));   // Gold rush
+const LUCK_MAX=12, RUSH_MAX=10;
+const TOUCH=('ontouchstart' in window);
+const TAPW=TOUCH?'Tap':'Click';
+function fmtN(v){ v=Math.floor(v+1e-9); if(v<1000)return String(v); const u=['K','M','B','T','Qa','Qi','Sx','Sp']; let k=-1; while(v>=1000&&k<u.length-1){ v/=1000; k++; } return (v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2))+u[k]; }
+function fmtT(s){ s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h?h+'h '+m+'m':m?m+'m':s+'s'; }
+const el=id=>document.getElementById(id);
+const logsWord=v=>fmtN(v)+(Math.floor(v)===1?' log':' logs');
+
+// ---------- telemetry (index.html's Track; names in docs/IDLE.md)
+const TELE={ start:d=>d.fresh?['tutorial_begin',{}]:null, first_chop:d=>['first_action',{what:'chop'}], first_buy:d=>['quick_buy',{k:'first'}], wall1:d=>['first_wall',{t:d.t}], wall:d=>['wall',{hand:1}],
+  river:d=>['river_dammed',{river:d.r-1,days:d.s,beavers:I().c}], upstream:d=>['move_upstream',{to:d.to}], goal:d=>d.i===5?['tutorial_complete',{}]:['level_up',{lvl:d.i,gift:'goal'}],
+  gold:d=>['cache_open',{}], new_clan:d=>['new_clan',{river:d.r-1,day:d.run}], back:d=>['catch_up',{days:d.m}] };
+function tele(name,d){ try{ const m=TELE[name]&&TELE[name](d||{}); if(m)track(m[0],m[1]); }catch(e){} }
+
+// ---------- state
+function blank(keep){ return Object.assign({logs:0,earned:0,life:0,n:0,c:1,s:0,L:0,k:0,q:0,acorns:0,runs:0,work:0,boostUntil:0,filling:false,taps:0,fells:0,golden:0,goal:0,goalFrom:null,un:{},secs:0,ads:0,walls:0,pk:{},offer:null,pond:0},keep||{}); }
+function initIdle(keep){ g.idle=blank(keep);
+  g.roster=[newBeaver('build'),newBeaver('wood')]; syncCounts(); g.lodges=1; g.raidAt=null; g.seenHelp=true; g.acted=true; g.helps=1;
+  g.sections=[]; g.hold=0; g.complete=false; }
+function syncCrew(){ const want=Math.min(MAX_SHOWN,I().c+1); while(g.roster.length<want)g.roster.push(newBeaver(SHOW_JOBS[g.roster.length%SHOW_JOBS.length])); syncCounts(); g.lodges=1+Math.min(1,I().L);   /* a 3rd lodge is drawn in the pond, on the dam line */ }
+function idleSave(){ if(window.__idleNoSave)return; try{ g.lastSeen=Date.now(); if(g.idle)g.idle.seen=g.lastSeen; LS.setItem(KEY,JSON.stringify(g)); }catch(e){} }
+function idleLoad(){ try{ const s=LS.getItem(KEY); if(!s)return false; const o=JSON.parse(s); if(!o||!o.idle||!o.roster)return false; g=o; g.idle=Object.assign(blank(),g.idle); return true; }catch(e){ return false; } }
+function give(v){ const S=I(); S.logs+=v; S.earned+=v; S.life+=v; }
+
+// ---------- the dam
+function wallsNow(){ return E.walls(g.river,river().width); }
+let siteAt=0;   // the next wall's stakes go in a moment after the last wall lands, so the two splashes do not pile up
+function curWall(make){ const R=river(), done=g.sections.filter(s=>s.progress>=1).length; if(done>=R.width)return null;
+  let sec=g.sections.find(s=>s.progress<1)||null;
+  if(!sec&&(make||performance.now()>=siteAt)){ const type=WALL_TYPE[Math.min(WALL_TYPE.length-1,g.river)]; sec=pushSection({type,progress:0,hp:0,wrecked:false,paid:true})||null; }
+  return {sec,cost:wallsNow()[done]*E.wallX(I()),idx:done}; }
+function wallXY(){ const G=geom(), R=river(), w=curWall(), ch=G.chan(G.damY); return [w&&w.sec?ch[0]+(w.sec.pos+0.5)*(ch[1]-ch[0])/R.width:(ch[0]+ch[1])/2,G.damY]; }
+function doWork(amount){ give(amount); }   // logs are money now; the name stays for the tests
+function buildWall(){ if(cardUp||adUp()||g.complete||I().filling)return false; const S=I(), w=curWall(true); if(!w||!w.sec)return false; lastAct=performance.now();
+  if(S.logs<w.cost){ try{ const t=performance.now(); if(t-(buildWall.told||0)>4000){ buildWall.told=t; toast(fmtN(Math.ceil(w.cost-S.logs))+' more logs for this wall'); } Sfx.play('click'); }catch(e){} return false; }
+  S.logs-=w.cost; S.walls++; w.sec.progress=1; w.sec.hp=SECTION_TYPES[w.sec.type].hp; siteAt=performance.now()+1100;
+  try{ Sfx.play('coin'); }catch(e){} const b=el('iu-w'); if(b&&b.animate)b.animate([{transform:'scale(1)'},{transform:'scale(1.06)'},{transform:'scale(1)'}],{duration:220});
+  if(!wallSent){ wallSent=true; try{ tele('wall1',{t:Track.ss()}); }catch(e){} } tele('wall');
+  if(!curWall()){ S.filling=true; }
+  uiDirty=true; paintNumbers(); idleSave(); return true; }
+let misses=0, wallSent=false, cardUp=false, lastNum=0, lastSave=0, uiDirty=true, winCardAt=0, clock=0, lastAct=0, missAt=0;
+function idleTick(){ if(!g||!g.idle)return; const now=performance.now(), dt=Math.min(5000,clock?now-clock:0); clock=now;   // its own clock: the frame's dt is capped at 100 ms, so a throttled tab ran slow
+  if(!document.hidden&&g.speed>0)give(crewRate()*boostX()*(leak.on?0.5:1)*dt/1000);   // the beavers haul behind a card too
+  if(!g.complete&&!cardUp&&g.speed>0&&!document.hidden){ I().secs+=dt/1000;
+    if(!I().filling&&!curWall()){ I().filling=true; uiDirty=true; }
+    growTrees(dt); goldTick(now); leakTick(now); if(g.river<1){ try{ pondTap=null; pondTapRect=null; pondTapNext=now/1000+3; }catch(e){} }
+    if(I().filling){ g.hold=Math.min(holdNeed(),g.hold+holdNeed()*dt/1300);
+      if(g.hold>=holdNeed()-1e-6){ g.complete=true; I().filling=false; winAt=now; marchGone=true; winCardAt=now+1300; I().offer=null; give(E.total(g.river)*RIVER_BONUS); try{ Sfx.play('win'); setTimeout(()=>Sfx.play('cheer'),450); }catch(e){} tele('river',{r:g.river+1,s:Math.round(I().secs)}); uiDirty=true; idleSave(); } } }
+  if(g.complete&&winCardAt&&now>=winCardAt&&!cardUp){ winCardAt=0; winCard(); }
+  if(now-lastNum>180){ lastNum=now; paintNumbers(); }
+  if(now-lastSave>10000){ lastSave=now; idleSave(); }
+}
+
+// ---------- trees: logs come from trees. Chop one; the third chop fells it and it regrows.
+const hits={};
+const winter=()=>g.river%4===3, chopsNeed=()=>winter()?4:CHOPS;
+const NEWS={1:'Ducks, trout and dragonflies carry logs here. '+TAPW+' them!',2:'This river is rough: the dam springs leaks. '+TAPW+' them shut for a reward.',3:'Winter: frozen trees take four chops and pay double.',4:'Thunder River: golden trees come twice as often here.'};
+const leak={on:false,until:0,next:0,pos:0};
+function leakTick(now){ const le=el('i-leak'); if(g.river<2||I().filling||g.complete){ leak.on=false; le.hidden=true; return; }
+  if(!leak.next)leak.next=now+15000;
+  if(leak.on&&now>leak.until){ leak.on=false; leak.next=now+35000+Math.random()*25000; }   // it seals itself: nobody is punished for looking away
+  if(!leak.on&&now>=leak.next){ const built=g.sections.filter(s=>s.progress>=1); if(built.length&&now-lastAct<20000){ leak.on=true; leak.until=now+12000; leak.pos=built[Math.floor(Math.random()*built.length)].pos; try{ Sfx.play('fishjump'); }catch(e){} } else leak.next=now+4000; }
+  if(leak.on){ const G=geom(), R=river(), ch=G.chan(G.damY); le.style.left=(ch[0]+(leak.pos+0.5)*(ch[1]-ch[0])/R.width)+'px'; le.style.top=(G.damY-18*G.ss)+'px'; le.hidden=false; } else le.hidden=true; }
+function patchLeak(){ if(!leak.on||cardUp)return; const now=performance.now(), v=10*(crewRate()+2*tapValue())*boostX(), le=el('i-leak'); leak.on=false; leak.next=now+35000+Math.random()*25000; lastAct=now; I().leaks=(I().leaks||0)+1; give(v);
+  try{ Sfx.play('coin'); Sfx.play('logdrop'); fxText(parseFloat(le.style.left),parseFloat(le.style.top)-40,'Patched! +'+logsWord(v),'#ffe27a'); }catch(e){} le.hidden=true; }
+function treeBox(i,G){ const p=treePos(i,G), sc=depthScale(p[1],G)*treeSlots[i].s*G.ss; return {x:p[0],y:p[1],sc,hw:Math.max(26,48*sc),h:135*sc}; }
+function treeAt(x,y){ const G=geom(); let best=-1, by=-1e9, near=-1, nd=1e9;
+  for(let i=0;i<g.trees.length;i++){ if(g.trees[i]<0.6)continue; const b=treeBox(i,G);
+    if(Math.abs(x-b.x)<b.hw&&y>b.y-b.h-6&&y<b.y+10&&b.y>by){ by=b.y; best=i; }
+    const d=Math.hypot(x-b.x,y-(b.y-b.h*0.45)); if(d<nd){ nd=d; near=i; } }
+  if(gold.i>=0&&g.trees[gold.i]>=0.6){ const b=treeBox(gold.i,G); if(Math.hypot(x-b.x,y-(b.y-b.h*0.45))<Math.max(54,b.h*0.6))return gold.i; }   // the golden tree is easy to hit
+  if(best>=0)return best;
+  // the plate's painted trees are not sprites: a click anywhere on the banks chops the nearest standing tree; the water does nothing
+  let wet=false; try{ const ch=G.chan(Math.min(Math.max(y,G.hz),G.damY)); wet=y>G.hz&&x>ch[0]-6&&x<ch[1]+6; }catch(e){} return wet?-1:near; }
+function onScreen(b){ return !(b.x<40||b.x>W-40||b.y-b.h<70||b.y>H-20); }
+function guideTree(){ const G=geom(); let best=-1, bs=-1e9; for(let i=0;i<g.trees.length;i++){ if(g.trees[i]<0.6)continue; const b=treeBox(i,G); if(!onScreen(b))continue; const sc=b.y-Math.abs(b.x-W/2)*0.15; if(sc>bs){ bs=sc; best=i; } } return best<0?null:treeBox(best,G); }
+function flyLogs(x,y,n){ try{ const sc=el('scene'), to=wallXY(), tk=fxImgs&&fxImgs.token; for(let k=0;k<n;k++){ const e=document.createElement(tk?'img':'div'); if(tk)e.src=tk.src; e.className='i-fly'; e.style.left=x+'px'; e.style.top=y+'px'; sc.appendChild(e);
+      const dx=to[0]-x+(k-(n-1)/2)*16, dy=to[1]-y, an=e.animate([{transform:'translate(-50%,-50%) translate(0,0) scale(.6) rotate(0deg)',opacity:1},{transform:'translate(-50%,-50%) translate('+dx*0.5+'px,'+(dy*0.5-70)+'px) scale(1.1) rotate(200deg)',opacity:1,offset:.5},{transform:'translate(-50%,-50%) translate('+dx+'px,'+dy+'px) scale(.7) rotate(380deg)',opacity:.9}],{duration:620+k*90,easing:'ease-in-out'});
+      an.onfinish=()=>e.remove(); setTimeout(()=>e.remove(),1500); } }catch(e){} }
+function growTrees(dt){ for(let i=0;i<g.trees.length;i++)if(g.trees[i]<1)g.trees[i]=Math.min(1,g.trees[i]+dt/REGROW_MS); }
+// golden tree
+const gold={i:-1,until:0,next:0};
+function goldTick(now){ if(!gold.next)gold.next=now+(I().golden?goldGap():22000);   // the first one comes early
+  if(gold.i>=0&&(now>gold.until||g.trees[gold.i]<0.6)){ gold.i=-1; gold.next=now+goldGap(); }
+  if(gold.i<0&&gold.next-now>7000&&goalAt(I().goal).gold)gold.next=now+7000;   // a goal that asks for one does not wait on luck
+  if(gold.i<0&&now>=gold.next&&I().taps>=8&&!I().filling){ const G=geom(), c=[]; for(let i=0;i<g.trees.length;i++)if(g.trees[i]>=1&&onScreen(treeBox(i,G)))c.push(i);
+    if(c.length){ gold.i=c[Math.floor(Math.random()*c.length)]; gold.until=now+GOLD_LIVE; try{ Sfx.play('research'); }catch(e){} } else gold.next=now+3000; }
+  const ge=el('i-gold'); if(gold.i>=0){ const b=treeBox(gold.i,geom()); ge.style.left=b.x+'px'; ge.style.top=(b.y-b.h*0.5)+'px'; ge.style.width=ge.style.height=Math.max(70,b.h*0.95)+'px'; ge.hidden=false; } else ge.hidden=true; }
+function goldValue(){ return Math.max(25*tapValue(),GOLD_SECS*(crewRate()+2*tapValue()))*boostX()*goldX(); }
+function tap(x,y){ if(cardUp||g.complete||I().filling)return; const now=performance.now(); if(now-tap.last<45)return; tap.last=now;
+  try{ const p=pondTap, r=pondTapRect; if(p&&r&&x>=r.x-10&&x<=r.x+r.w+10&&y>=r.y-10&&y<=r.y+r.h+10){ const v=(p.gold?16:4)*(crewRate()+2*tapValue())*boostX(); pondTap=null; pondTapRect=null; pondTapNext=now/1000+POND_TAP_GAP; I().pond++; lastAct=now; give(v);
+      Sfx.play('coin'); Sfx.play(p.kind==='fish'?'fishjump':p.kind==='duck'?'duck':'chitter'); fxText(x,y-34,(p.gold?'A golden acorn! +':p.kind==='fish'?'Splash! +':p.kind==='duck'?'Quack! +':'Zip! +')+logsWord(v),p.gold?'#ffe27a':'#fff3d6'); flyLogs(x,y,p.gold?4:2); return; } }catch(e){}
+  { const p=wallXY(), G0=geom(); if(Math.abs(x-p[0])<Math.max(34,46*G0.ss)&&Math.abs(y-(p[1]-14*G0.ss))<Math.max(34,46*G0.ss)){ buildWall(); return; } }
+  const i=treeAt(x,y); if(i<0){ misses++; if(misses>=2)missAt=now; try{ Sfx.play('click'); if(!g.trees.some(v=>v>=0.6))fxText(x,y,'The trees are regrowing…','#ffe9b8'); }catch(e){} return; }
+  const S=I(), b=treeBox(i,geom()), cy=b.y-b.h*0.4; S.taps++; lastAct=now; missAt=0; misses=0;
+  if(i===gold.i){ const v=goldValue(); gold.i=-1; gold.next=now+goldGap(); S.golden++; S.fells++; g.trees[i]=0; hits[i]=0; doWork(v);
+    try{ fxTap(b.x,cy,'build'); Sfx.play('coin'); setTimeout(()=>Sfx.play('cheer'),150); fxText(b.x,b.y-b.h*0.8,'Golden tree! +'+logsWord(v),'#ffe27a'); fxShakeIt(6); }catch(e){} flyLogs(b.x,cy,6); tele('gold',{n:S.golden}); uiDirty=true; return; }
+  hits[i]=(hits[i]||0)+1; const fell=hits[i]>=chopsNeed();
+  let v=tapValue()*boostX()*(fell?fellX()*(winter()?2:1):1), crit=Math.random()<critP(); if(crit)v*=critX();
+  doWork(v); if(fell){ g.trees[i]=0; hits[i]=0; S.fells++; }
+  try{ fxTap(b.x,cy,'build'); Sfx.play(crit?'coin':fell?'logdrop':'gnaw'); fxText(Math.max(110,Math.min(W-110,b.x+(crit||fell?0:(S.taps%3-1)*22))),b.y-b.h*(crit||fell?1.05:0.72),crit?'Lucky chop! +'+logsWord(v):fell?'Timber! +'+logsWord(v):'+'+fmtN(Math.max(1,v)),crit||fell?'#ffe27a':'#ffe9b8'); if(crit)fxShakeIt(4); }catch(e){}
+  flyLogs(b.x,cy,fell?3:1);
+  if(S.taps===1){ uiDirty=true; tele('first_chop',{s:Math.round(S.secs)}); } }
+tap.last=0;
+
+// ---------- upgrades
+const next10=v=>(Math.floor(v/10)+1)*10;
+const UP={
+  n:{name:'Sharper teeth', cost:()=>E.tapCost(I().n),  eff:()=>{ const S=Object.assign({},I(),{n:I().n+1}); return ((I().n+1)%10===0?'×2! ':'')+'+'+fmtN(Math.max(1,E.tapValue(S)-tapValue()))+' a chop'; }, lvl:()=>I().n, mile:()=>'×2 at level '+next10(I().n)},
+  c:{name:'New beaver',    cost:()=>E.crewCost(I().c), eff:()=>{ const S=Object.assign({},I(),{c:I().c+1}); return ((I().c+1)%10===0?'×2! ':'')+'+'+fmtN(Math.max(1,E.crewRate(S)-crewRate()))+' a sec'; }, lvl:()=>I().c, mile:()=>'×2 at '+next10(I().c)+' beavers'},
+  s:{name:'Busy paws',     cost:()=>E.spdCost(I().s),  eff:()=>'Beavers +25%', lvl:()=>I().s, mile:()=>''},
+  L:{name:'Bigger lodge',  cost:()=>E.lodCost(I().L),  eff:()=>'+20% all logs', lvl:()=>I().L, mile:()=>'+30 min away haul'},
+  k:{name:'Lucky paw',     cost:()=>I().k>=LUCK_MAX?Infinity:2500*Math.pow(2.3,I().k), eff:()=>I().k>=LUCK_MAX?'Lucky chops '+Math.round(critP()*100)+'%':'Luck '+Math.round(critP()*100)+'% → '+Math.round((critP()+0.02)*100)+'%', lvl:()=>I().k, mile:()=>'a lucky chop pays ×5'},
+  q:{name:'Gold rush',     cost:()=>I().q>=RUSH_MAX?Infinity:60000*Math.pow(2.6,I().q), eff:()=>'Gold trees +25%', lvl:()=>I().q, mile:()=>''},
+};
+const ORDER=['n','c','s','L','k','q'];
+const UNLOCK={k:1,q:2};   // river (0-based) that brings the upgrade
+const WIDE=()=>matchMedia('(min-aspect-ratio:5/4)').matches;
+const ARROW=()=>WIDE()?' →':' ↓';
+const SHOW={ n:S=>S.n>0||S.earned>=10, c:S=>S.c>1||(S.n>=1&&S.earned>=20), s:S=>S.s>0||(S.c>=2&&S.earned>=110), L:S=>S.L>0||(S.s>=1&&S.earned>=300), k:S=>S.k>0||g.river+(g.complete?1:0)>=UNLOCK.k, q:S=>S.q>0||g.river+(g.complete?1:0)>=UNLOCK.q };
+const bought=()=>I().n+(I().c-1)+I().s+I().L+I().k+I().q;
+let guideWas='', newKey='', newUntil=0;
+function reveal(){ const S=I(); S.un=S.un||{}; let ch=false; for(const k of ORDER)if(!S.un[k]&&SHOW[k](S)){ S.un[k]=1; ch=true; if(!(S.runs>0)){ newKey=k; newUntil=performance.now()+9000; } } return ch; }
+function guide(){ const S=I(), gd=el('i-guide'), pt=el('i-point'), now=performance.now(); let txt='', point=null, pulse='';
+  const live=!cardUp&&!g.complete&&!S.filling, w=live?curWall():null, canWall=!!(w&&S.logs>=w.cost);
+  if(live&&!(S.runs>0)){
+    const can=ORDER.filter(k=>S.un&&S.un[k]&&S.logs>=UP[k].cost()).sort((a,b)=>(UP[a].lvl()>(a==='c'?1:0))-(UP[b].lvl()>(b==='c'?1:0))||UP[a].cost()-UP[b].cost())[0], fresh=can&&!(UP[can].lvl()>(can==='c'?1:0));
+    if(canWall&&S.walls<1){ txt='Build the first wall'+ARROW(); pulse='w'; point='dam'; }
+    else if(canWall&&S.walls<6){ txt='Build the next wall'+ARROW(); pulse='w'; point='dam'; }
+    else if(can&&fresh&&bought()<6){ txt='Buy '+UP[can].name+ARROW(); pulse=can; }
+    else if(w&&S.walls>=1&&S.walls<4&&S.taps>=5&&bought()>=2){ txt='Save '+fmtN(Math.ceil(w.cost))+' logs for the wall, or buy upgrades'; }
+    else if(newKey&&now<newUntil&&S.un[newKey]&&bought()<8){ txt='New upgrade: '+UP[newKey].name+ARROW(); }
+    else if(S.taps<5||(S.taps<40&&missAt&&now-missAt<4000)||(bought()<5&&now-lastAct>8000)){ txt=TAPW+' a tree to chop logs!'; point='tree'; } }
+  else if(live&&S.taps<40&&missAt&&now-missAt<3000){ txt=TAPW+' a tree to chop logs!'; point='tree'; }
+  if(live&&!pulse&&canWall&&now-lastAct>6000)pulse='w';   // a quiet nudge for anyone sitting on enough logs
+  if(txt!==guideWas){ guideWas=txt; gd.textContent=txt; gd.hidden=!txt; }
+  const want=live?goalAt(S.goal).btn:null; for(const k of ORDER.concat(['w'])){ el('iu-'+k).classList.toggle('pulse',k===pulse); el('iu-'+k).classList.toggle('want',k===want); }
+  if(live&&gold.i>=0&&g.trees[gold.i]>=0.6&&point!=='dam'){ const b=treeBox(gold.i,geom()); pt.style.left=b.x+'px'; pt.style.top=(b.y-b.h*0.45)+'px'; pt.hidden=false; return; }
+  if(point==='tree'){ const b=guideTree(); if(b){ pt.style.left=b.x+'px'; pt.style.top=(b.y-b.h*0.45)+'px'; pt.hidden=false; } else pt.hidden=true; }
+  else if(point==='dam'||(live&&canWall)){ const p=wallXY(), G=geom(); pt.style.left=p[0]+'px'; pt.style.top=(p[1]-14*G.ss)+'px'; pt.hidden=false; }
+  else pt.hidden=true; }
+const adUp=()=>{ try{ const a=el('adlayer'); return !!(a&&!a.hidden&&a.offsetParent!==null); }catch(e){ return false; } };
+function buy(k){ if(cardUp||adUp())return false; lastAct=performance.now(); if(newKey===k)newKey=''; const u=UP[k], c=u.cost(), S=I(); if(S.logs<c)return false; S.logs-=c; S[k]++; syncCrew(); try{ Sfx.play(k==='c'?'chitter':'coin'); }catch(e){}
+  const b=el('iu-'+k); if(b&&b.animate)b.animate([{transform:'scale(1)'},{transform:'scale(1.07)'},{transform:'scale(1)'}],{duration:220});
+  if((k==='n'||k==='c')&&S[k]%10===0){ try{ Sfx.play('cheer'); fxText(W/2,H*0.4,(k==='n'?'Teeth level '+S.n:S.c+' beavers')+': strength doubled!','#ffe27a'); }catch(e){} }
+  if(bought()===1)tele('first_buy',{s:Math.round(S.secs)});
+  uiDirty=true; paintNumbers(); idleSave(); return true; }
+function boost(){ if(boostOn()||cardUp||adUp())return; rewarded('boost','Double speed for 3 minutes',()=>{ I().boostUntil=Date.now()+BOOST_MS; uiDirty=true; }); }
+const MOCK_OK=/^(localhost|127\.0\.0\.1)$/.test(location.hostname), adsLive=()=>{ try{ return Ads.provider!=='mock'||MOCK_OK; }catch(e){ return false; } };
+const canAd=()=>{ try{ return adsLive()&&!!Ads.hasRewarded(); }catch(e){ return false; } };
+function rewarded(what,label,fn){ Ads.showRewarded(label,()=>{ try{ Ads.lastInterstitial=performance.now(); }catch(e){} I().ads++; fn(); idleSave(); }); }   // Ads tracks ad_rewarded itself
+
+// ---------- goals: one always in view
+const GOALS=[
+  {t:()=>TAPW+' a tree to chop a log',        p:S=>[S.taps,1],              r:25},
+  {t:()=>'Build the first wall of the dam',   p:S=>[S.walls,1],             r:15},
+  {t:()=>'Buy Sharper teeth',                 p:S=>[S.n,1],                 r:15},
+  {t:()=>'Fell a tree (chop it 3 times)',     p:S=>[S.fells,1],             r:25},
+  {t:()=>'Welcome a new beaver',              p:S=>[S.c-1,1],               r:40},
+  {t:()=>'Finish the dam on Trickle Creek',   p:S=>[g.river+(g.complete?1:0),1], plain:1, r:150},
+  {t:()=>'Buy Busy paws',                     p:S=>[S.s,1],                 r:200, btn:'s'},
+  {t:()=>'Buy Lucky paw',                     p:S=>[S.k,1],                 r:400, btn:'k'},
+  {t:()=>'Grow the clan to 5 beavers',        p:S=>[S.c,5],                 r:400},
+  {t:()=>'Chop a golden tree',                p:S=>[S.golden,1],            r:600, gold:1},
+  {t:()=>'Build a Bigger lodge',              p:S=>[S.L,1],                 r:800, btn:'L'},
+  {t:()=>'Dam Willow Brook',                  p:S=>[g.river+(g.complete?1:0),2], plain:1, r:3000},
+  {t:()=>'Buy Gold rush',                     p:S=>[S.q,1],                 r:5000, btn:'q'},
+  {t:()=>'Grow the clan to 10 beavers',       p:S=>[S.c,10],                r:5000},
+  {t:()=>'Sharper teeth to level 10',         p:S=>[S.n,10],                r:8000},
+  {t:()=>'Dam Otter Stream',                  p:S=>[g.river+(g.complete?1:0),3], plain:1, r:30000},
+];
+function goalAt(i){ if(i<GOALS.length)return GOALS[i]; const S=I(), k=(i-GOALS.length)%5, f=S.goalFrom||{};
+  if(k===0)return {t:()=>'Fell '+(f.n||25)+' trees', p:S=>[S.fells-(f.a||0),f.n||25], secs:60};
+  if(k===1)return {t:()=>'Grow the clan to '+(f.n||20)+' beavers', p:S=>[S.c,f.n||20], secs:90};
+  if(k===2)return {t:()=>'Chop '+(f.n||2)+' golden trees', p:S=>[S.golden-(f.a||0),f.n||2], secs:120, gold:1};
+  if(k===3)return {t:()=>'Sharper teeth to level '+(f.n||20), p:S=>[S.n,f.n||20], secs:90};
+  return {t:()=>'Dam '+riverAt((f.n||4)-1).name, p:S=>[g.river+(g.complete?1:0),f.n||4], plain:1, secs:180}; }
+function goalArm(){ const S=I(), i=S.goal; if(i<GOALS.length){ S.goalFrom=null; return; } const k=(i-GOALS.length)%5;
+  S.goalFrom=k===0?{a:S.fells,n:25+10*Math.floor((i-GOALS.length)/5)}:k===1?{n:next10(S.c)}:k===2?{a:S.golden,n:2+Math.floor((i-GOALS.length)/10)}:k===3?{n:next10(S.n)}:{n:g.river+(g.complete?1:0)+1}; }
+function goalReward(G){ return G.r!=null?Math.max(G.r,20*crewRate()):Math.max(100,G.secs*(crewRate()+tapValue())); }
+function goalR(){ const S=I(); if(!(S.goalR>0))S.goalR=goalReward(goalAt(S.goal)); return S.goalR; }
+let goalAt0=0;
+function goalTick(){ const S=I(), nowG=performance.now(); if(nowG-goalAt0<1800)return; for(let guard=0;guard<1;guard++){ const G=goalAt(S.goal), p=G.p(S); if(p[0]<p[1])return; const r=goalR(); S.goalR=0; give(r);
+    try{ Sfx.play('coin'); }catch(e){} toast('Goal done! +'+logsWord(r)); tele('goal',{i:S.goal+1,s:Math.round(S.secs)}); S.goal++; goalArm(); goalAt0=nowG; uiDirty=true; } }
+let toastT=0;
+function toast(txt,ms){ ms=ms||2400; const t=el('i-toast'); t.textContent=txt; t.hidden=false; if(t.animate)t.animate([{opacity:0,transform:'translate(-50%,8px)'},{opacity:1,transform:'translate(-50%,0)',offset:.12},{opacity:1,transform:'translate(-50%,0)',offset:.85},{opacity:0,transform:'translate(-50%,-8px)'}],{duration:ms}); clearTimeout(toastT); toastT=setTimeout(()=>{ t.hidden=true; },ms-50); }
+
+// ---------- rivers
+const PERKS={
+  jaw:{name:'Strong jaws',     eff:'Every chop pays ×1.5'},
+  fam:{name:'Big family',      eff:'Beavers haul ×1.5'},
+  bld:{name:'Master builders', eff:'Walls cost 20% less'},
+  gld:{name:'Golden grove',    eff:'Golden trees pay double'},
+  tmb:{name:'Timber!',         eff:'A felled tree pays double'},
+  lck:{name:'Lucky clan',      eff:'Lucky chops pay double'},
+};
+function offer(){ const S=I(); if(S.offer&&S.offer.length===2&&PERKS[S.offer[0]]&&PERKS[S.offer[1]])return S.offer; const ks=Object.keys(PERKS), a=ks[Math.floor(Math.random()*2)]; let b=a; while(b===a)b=ks[Math.floor(Math.random()*ks.length)]; S.offer=[a,b]; return S.offer; }   // one of the two is always jaws or family
+function takePerk(ks){ const S=I(); S.pk=S.pk||{}; for(const k of ks)S.pk[k]=(S.pk[k]||0)+1; S.offer=null; try{ Sfx.play('research'); }catch(e){} toast(ks.map(k=>PERKS[k].name).join(' + ')+'!'); }
+function tricksCard(){ const S=I(), ks=Object.keys(S.pk||{}).filter(k=>PERKS[k]);
+  card('<h2>The clan\'s tricks</h2>'+ks.map(k=>'<p><b>'+PERKS[k].name+(S.pk[k]>1?' ×'+S.pk[k]:'')+'</b><br><span class="note">'+PERKS[k].eff+'</span></p>').join('')+'<p class="note">One more with every river you dam. A new clan starts without them.</p>',[['Back to the river',()=>closeCard(),'primary']],false,closeCard); }
+function winCard(){ const R=river(), S=I(), bonus=E.total(g.river)*RIVER_BONUS, nx=riverAt(g.river+1), ac=E.acornsFor(g.river+1), newUp=Object.keys(UNLOCK).find(k=>UNLOCK[k]===g.river+1&&!(S.un&&S.un[k])), of=offer();
+  const pick=k=>['<b>'+PERKS[k].name+'</b><small>'+PERKS[k].eff+'</small>',()=>{ takePerk([k]); go(); },'primary perk'];
+  const btns=[pick(of[0]),pick(of[1])]; if(canAd())btns.push(['▶ Watch an advert: take both',()=>rewarded('river','Take both tricks',()=>{ takePerk(of); go(); })]);
+  if(ac>0)btns.push(['Found a new clan (+'+ac+' '+(ac===1?'acorn':'acorns')+')',()=>clanCard(true)]);
+  card('<h2>'+R.name+' is dammed!</h2><p class="big">'+ico('wood')+' +'+fmtN(bonus)+' logs</p><p><b>Pick a trick</b> to take upstream to '+nx.name+':</p>'+'<p class="note">'+(g.river+1<3?'🌰 '+(3-(g.river+1))+' more '+(3-(g.river+1)===1?'river':'rivers')+' and you can found a new clan: a bonus you keep for good.':'🌰 Each river dammed means more acorns when you found a new clan.')+'</p>',btns,true); }
+const FIRST_AD_S=270;   // Justin, 8 Dec 2026, all games: the first between-river advert not before about 4.5 minutes of play, at a natural break; Ads keeps its own 3-minute gap
+function go(){ closeCard(); const done=()=>{ idleNext(); }; if(I().secs<FIRST_AD_S||!adsLive()){ done(); return; } try{ Ads.showInterstitial(done); }catch(e){ done(); } }
+function idleNext(){ g.riverStart=g.day; winAt=0; marchGone=false; try{ clearWon(); retarget=true; lostSections=[]; }catch(e){}
+  g.damsBuilt++; g.river++; tele('upstream',{to:g.river+1}); freshRiver(); leak.on=false; leak.next=0; if(NEWS[g.river])setTimeout(()=>toast(NEWS[g.river],6000),900); tapSwallowUntil=performance.now()+400; try{ Sfx.play('whoosh'); setTimeout(()=>Sfx.play('birdsong'),1200); }catch(e){}
+  uiDirty=true; dirty=true; idleSave(); }
+function seasonNow(){ g.day=13+30*(g.river%4); }   // each river its own season: spring, summer, autumn, winter, and round again
+function freshRiver(){ seasonNow(); g.sections=[]; g.sel=-1; g.complete=false; g.hold=0; g.tapHold=0; g.holdSt=0; g.events=[]; g.pending=null; g.pendingWeather=null; g.raidAt=null; g.floodAt=null; g.forest=1; g.chop=0;
+  try{ g.trees=Array(forestN()).fill(1); }catch(e){} for(const k in hits)delete hits[k]; gold.i=-1; I().work=0; I().filling=false; siteAt=0; }
+
+// ---------- a new clan: start again upstream of nothing, keep the acorns
+function clanCard(fromWin){ const S=I(), dammed=g.river+(g.complete?1:0), ac=E.acornsFor(dammed), back=fromWin?()=>winCard():()=>closeCard();
+  if(ac<1){ card('<h2>Found a new clan</h2><p>Dam <b>'+riverAt(2).name+'</b> and you can lead some of the clan off to found a new one.</p><p>You start again at Trickle Creek, and every acorn you carry makes all logs <b>+25%</b>, for good.</p>'+(S.acorns?'<p class="note">You carry '+S.acorns+' '+(S.acorns===1?'acorn':'acorns')+': +'+Math.round(S.acorns*25)+'% logs.</p>':''),[['Back',back,'primary']]); return; }
+  card('<h2>Found a new clan?</h2><p>You start again at Trickle Creek with no upgrades or tricks, but all six upgrades open from the first chop, and carry <b>'+ac+' new '+(ac===1?'acorn':'acorns')+'</b>.</p><p class="big">🌰 '+(S.acorns+ac)+' = +'+Math.round((S.acorns+ac)*25)+'% all logs</p><p class="note">Acorns are kept for good. Dam more rivers first to carry more: the next river makes it '+E.acornsFor(dammed+1)+'.</p>',
+    [['Found a new clan',()=>{ closeCard(); newClan(ac); },'primary']].concat(canAd()?[['▶ Watch an advert: carry '+(ac*2)+' acorns',()=>rewarded('acorns','Carry twice the acorns',()=>{ closeCard(); newClan(ac*2); })]]:[],[['Not yet',back]])); }
+function newClan(ac){ const S=I(), unKeep=Object.assign({},S.un), keep={acorns:S.acorns+ac,runs:S.runs+1,life:S.life,secs:S.secs,golden:0,ads:S.ads}; tele('new_clan',{run:keep.runs,ac:keep.acorns,r:g.river+1,s:Math.round(S.secs)});
+  winAt=0; marchGone=false; try{ clearWon(); retarget=true; lostSections=[]; }catch(e){}
+  g.river=0; g.damsBuilt=Math.max(1,g.damsBuilt||0); initIdle(keep); I().goal=GOALS.length; I().goalR=0; goalArm(); I().un=Object.assign({n:1,c:1,s:1,L:1},unKeep); freshRiver();
+  try{ Sfx.play('whoosh'); setTimeout(()=>Sfx.play('cheer'),500); }catch(e){} toast('A new clan! 🌰 '+keep.acorns+' acorns: +'+Math.round(keep.acorns*25)+'% logs'); uiDirty=true; dirty=true; idleSave(); try{ resize(); }catch(e){} }
+
+// ---------- away
+function offline(){ const S=I(), away=(Date.now()-(S.seen||Date.now()))/1000; S.seen=Date.now(); if(cardUp||g.complete)return; if(!(away>=OFFLINE_MIN_S))return; const cap=(1+0.5*S.L)*3600, t=Math.min(away,cap), haul=crewRate()*t*OFFLINE_SHARE; if(haul<1)return;
+  tele('back',{m:Math.round(away/60)});
+  card('<h2>Welcome back!</h2><p>You were away '+fmtT(away)+'. The clan kept hauling'+(away>cap?' for '+fmtT(cap)+' (a bigger lodge stores more)':'')+'.</p><p class="big">'+ico('wood')+' +'+fmtN(haul)+' logs</p>',
+    [['Collect',()=>{ closeCard(); give(haul); },'primary']].concat(canAd()?[['▶ Watch an advert: +'+fmtN(haul*2)+' logs',()=>rewarded('away','Double the away haul',()=>{ closeCard(); give(haul*2); })]]:[])); }
+
+// ---------- settings
+function settingsCard(){ const S=I(), chk=(on,id,label)=>'<label class="opt"><input type="checkbox" id="'+id+'" '+(on?'checked':'')+'> '+label+'</label>';
+  let ads=''; try{ ads=DEMO?'':'<p class="note">'+(Ads.isPremium()?'Adverts are off. Thank you for supporting the clan.':Ads.hasAds()?'An advert plays between rivers; the boosts are adverts you choose.':'This version has no adverts.')+'</p>'; }catch(e){}
+  let about='<p class="note">Dam Clan version '+VERSION+'. Made by Prism Bear Group Ltd, Berkhamsted, England.</p>';
+  try{ about+=Portal.pg?'':Portal.cg||Portal.gd?'<p class="note"><a href="'+PRIVACY_URL+'" target="_blank">Privacy policy</a></p>':'<p class="note"><a href="mailto:'+SUPPORT_EMAIL+'?subject=Dam%20Clan%20'+VERSION+'" target="_blank">'+SUPPORT_EMAIL+'</a> · <a href="'+PRIVACY_URL+'" target="_blank">Privacy policy</a></p>'; }catch(e){}
+  const rows=[['Back to the river',()=>closeCard(),'primary']];
+  try{ if(!DEMO&&!PORTAL&&!Ads.isPremium()){ if(Ads.canBuy())rows.push(['Remove adverts · '+Ads.priceText(),()=>{ closeCard(); Ads.buyPremium(); }]); rows.push(['Restore purchase',()=>{ closeCard(); Ads.restore(); }]); } if(Ads.canEditConsent())rows.push(['Advert privacy choices',()=>{ closeCard(); Ads.editConsent(); }]); }catch(e){}
+  rows.push(['Start again from nothing',()=>{ card('<h2>Start again?</h2><p>This wipes everything, acorns included. It cannot be undone.</p>',[['Keep my clan',()=>closeCard(),'primary'],['Wipe and start again',()=>{ try{ LS.removeItem(KEY); }catch(e){} closeCard(); newGame(); uiDirty=true; try{ resize(); }catch(e){} }]]); }]);
+  card('<h2>Settings</h2><p>'+chk(!Sfx.muted,'i-snd','Sound')+' &nbsp; '+chk(!Sfx.musicOff,'i-mus','Music')+'</p><p class="note">'+fmtN(S.life)+' logs hauled'+(S.runs?' · clan number '+(S.runs+1):'')+(S.acorns?' · 🌰 '+S.acorns:'')+'</p>'+(Object.keys(S.pk||{}).length?'<p class="note">Tricks: '+Object.keys(S.pk).filter(k=>PERKS[k]).map(k=>PERKS[k].name+(S.pk[k]>1?' ×'+S.pk[k]:'')).join(', ')+'</p>':'')+ads+about,rows);
+  el('i-snd').onchange=e=>{ try{ Sfx.setMuted(!e.target.checked); }catch(x){} }; el('i-mus').onchange=e=>{ try{ Sfx.setMusicOn(e.target.checked); }catch(x){} }; }
+
+
+// ---------- screen
+function card(html,btns,rich,esc){ cardUp=true; el('idlecard').onclick=e=>{ if(e.target===el('idlecard')&&esc)esc(); }; const c=el('idlecard'); c.innerHTML='<div class="box">'+html+'<div class="btns"></div></div>'; const bx=c.querySelector('.btns');
+  document.body.classList.add('carded'); btns.forEach(([label,fn,cls])=>{ const b=document.createElement('button'); if(rich&&/^</.test(label))b.innerHTML=label; else b.textContent=label; if(cls)b.className=cls; if(/^▶/.test(label))b.classList.add('ad'); b.onclick=fn; bx.appendChild(b); }); c.hidden=false; paintNumbers(); }
+function closeCard(){ document.body.classList.remove('carded'); cardUp=false; el('idlecard').hidden=true; uiDirty=true; clock=0; }
+const CSS=
+  'body.idle #panel,body.idle #banners,body.idle #actions,body.idle #tutorial,body.idle header .stat:not(.i-stat){display:none!important}'+
+  'body.idle .speed button:not(#btn-mute){display:none!important}'+
+  'body.idle #main{display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto!important}'+
+  '#i-logs{font-size:19px;padding:4px 14px 4px 9px;color:#ffe9b8} #i-logs .ic{width:20px;height:20px} #i-rate{font-size:12px} #i-acorns{font-size:13px;cursor:pointer;pointer-events:auto} .i-stat[hidden]{display:none!important}'+
+  '#i-menu{margin-left:auto;min-height:30px!important;padding:2px 10px;font-size:16px;position:relative}'+
+  'body.idle #dambar{left:50%!important;right:auto!important;transform:translateX(-50%);width:min(92%,420px);justify-content:center;gap:5px} body.idle #dambar .pill{display:none} body.idle #gauge{margin:0!important;max-width:none;flex:1 1 100%;text-align:center} body.idle #gauge .lab{font-size:14px} body.idle #gauge .track{height:11px}'+
+  '#i-goal{flex:1 1 100%;display:flex;align-items:center;gap:8px;background:linear-gradient(180deg,rgba(255,243,214,.94),rgba(243,217,156,.94));color:#3a2008;border:2px solid #5a3a18;border-radius:10px;padding:4px 10px;font-weight:700;font-size:13px;line-height:1.2;box-shadow:0 3px 8px rgba(0,0,0,.35);text-align:left} #i-goal .gt{flex:1;min-width:0} #i-goal small{display:block;font-size:10px;font-weight:800;letter-spacing:.5px;opacity:.65;text-transform:uppercase} #i-goal .gr{white-space:nowrap;font-weight:800;display:flex;align-items:center;gap:3px} #i-goal .gr .ic{width:13px;height:13px;fill:#5a3a18}'+
+  '#i-guide{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:2;pointer-events:none;background:linear-gradient(180deg,#fff3d6,#f3d99c);color:#3a2008;border:3px solid #5a3a18;border-radius:999px;padding:9px 22px;font:800 19px/1.2 var(--display,var(--body));white-space:nowrap;box-shadow:0 6px 16px rgba(0,0,0,.5);animation:iguide 1.1s ease-in-out infinite} #i-guide[hidden]{display:none}'+
+  '@keyframes iguide{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-5px)}}'+
+  '#i-toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);z-index:4;pointer-events:none;background:#2a1707;color:#ffe27a;border:2px solid #ffe27a;border-radius:12px;padding:8px 18px;font:800 16px/1.25 var(--display,var(--body));max-width:92%;width:max-content;text-align:center;box-shadow:0 6px 16px rgba(0,0,0,.5)} #i-toast[hidden]{display:none}'+
+  '#i-point{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:4px solid #fff3d6;box-shadow:0 0 0 2px rgba(40,20,5,.6),0 0 18px rgba(255,226,122,.9);pointer-events:none;z-index:1;animation:ipoint 1s ease-out infinite} #i-point[hidden]{display:none}'+
+  '@keyframes ipoint{0%{transform:scale(.55);opacity:1}100%{transform:scale(1.25);opacity:0}}'+
+  '#i-gold{position:absolute;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none;z-index:1;background:radial-gradient(circle,rgba(255,226,122,.75) 0%,rgba(255,200,60,.45) 45%,rgba(255,200,60,0) 70%);mix-blend-mode:screen;animation:igold .7s ease-in-out infinite alternate} #i-gold::after{content:"✨";position:absolute;left:50%;top:-6px;transform:translateX(-50%);font-size:26px;mix-blend-mode:normal} #i-gold[hidden]{display:none}'+
+  '@keyframes igold{0%{transform:translate(-50%,-50%) scale(.9);opacity:.75}100%{transform:translate(-50%,-50%) scale(1.12);opacity:1}}'+
+  '.i-fly{position:absolute;width:30px;height:auto;pointer-events:none;z-index:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.5))} div.i-fly{height:12px;border-radius:6px;background:#8a5a2a;border:2px solid #4a2a0c}'+
+  'body.carded #idlebar{filter:brightness(.55);pointer-events:none}'+
+  '#idlebar .up.want{outline:3px dashed #ffe27a;outline-offset:-1px} #i-acorns.call{animation:ipulse .9s ease-in-out infinite;background:#7a4a0c;color:#ffe9b8}'+
+  '#idlebar .up[hidden]{display:none} #idlebar[hidden]{display:none} #idlebar .up.lock{visibility:hidden}'+
+  '#idlebar #iu-w{flex:0 0 auto;width:100%;max-width:none;min-height:50px;flex-direction:row;gap:10px;margin-bottom:6px} #idlebar #iu-w.can{background:linear-gradient(180deg,#c8f08a,#7fc241 50%,#4f8f22);border-color:#2f5a10;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 16px rgba(150,220,80,.7),0 2px 3px rgba(0,0,0,.45)} #idlebar #iu-w b{font-size:15px}'+
+  '#idlecard .btns button.perk{display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.2;padding:6px 10px} #idlecard .btns button.perk small{font-weight:700;opacity:.85;font-size:12.5px}'+
+  '#idlebar .up.pulse{animation:ipulse .8s ease-in-out infinite} @keyframes ipulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}'+
+  '#idlebar{background:var(--wood-face);border-top:3px solid #1a0e05;box-shadow:0 -4px 12px rgba(0,0,0,.45);padding:6px 6px 8px;position:relative;z-index:2}'+
+  '#idlebar .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px} #idlebar .up{flex:1 1 0;max-width:240px;min-width:0;position:relative;touch-action:manipulation;user-select:none;-webkit-user-select:none}'+
+  '#idlebar .up{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:78px;padding:5px 4px;line-height:1.15;text-align:center}'+
+  '#idlebar .up b{font-size:14px} #idlebar .up small{font-size:11.5px;font-weight:700;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%} #idlebar .up .mile{font-size:9.5px;opacity:.6}'+
+  '#idlebar .up .cost{font-size:14px;font-weight:800;display:flex;align-items:center;gap:3px;color:#2a1707;text-shadow:none;position:relative;z-index:1;opacity:1} #idlebar .up .cost .ic{width:13px;height:13px;fill:#2a1707}'+
+  '#idlebar .up .lv{font-style:normal;font-size:10.5px;font-weight:800;opacity:.65;margin-left:5px;white-space:nowrap}'+
+  '#idlebar .up{min-height:58px;max-width:none} #idlebar .up .mile{display:none}'+
+  '#idlebar .up.can{background:linear-gradient(180deg,#ffd071,var(--amber) 50%,var(--amber-d));border-color:#7a4a0c;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 14px rgba(240,169,46,.55),0 2px 3px rgba(0,0,0,.45)}'+
+  '#idlebar .up:not(.can){background:linear-gradient(180deg,#8a6a45,#6b4f30);color:#f3e2c2;text-shadow:none} #idlebar .up:not(.can) .cost{color:#ffd9a0} #idlebar .up:not(.can) .cost .ic{fill:#ffd9a0}'+
+  '#idlebar #iu-w .eta{font-size:10px;font-weight:700;opacity:.8} #idlebar #iu-w .eta{min-height:12px}'+
+  '#i-boost{flex:0 0 auto;min-height:44px;white-space:nowrap;padding:4px 10px} #i-boost[hidden]{display:none}'+
+  '#idlebar{display:flex;flex-direction:column} #idlebar .foot{display:flex;gap:6px;order:2;margin-top:6px;align-items:stretch} #idlebar .foot #iu-w{flex:1 1 auto;width:auto;margin:0}'+
+  '#i-leak{position:absolute;transform:translate(-50%,-50%);z-index:2;min-width:54px;min-height:54px;border-radius:50%;padding:2px;font-size:22px;line-height:1;background:radial-gradient(circle,#dff3ff,#6fb8e8);border:3px solid #1d5c8a;color:#0d3350;box-shadow:0 0 0 3px rgba(255,255,255,.7),0 4px 10px rgba(0,0,0,.5);animation:ipulse .6s ease-in-out infinite;display:flex;flex-direction:column;align-items:center;justify-content:center} #i-leak small{font-size:10px;font-weight:800} #i-leak[hidden]{display:none}'+
+  '#idlecard{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,6,2,.45);z-index:3} #idlecard[hidden]{display:none}'+
+  '#idlecard .box{background:linear-gradient(180deg,#f6e2b8,#e8cc94);color:#2a1707;border:3px solid #5a3a18;border-radius:14px;padding:16px 20px;max-width:min(90%,400px);max-height:92%;overflow:auto;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.6)}'+
+  '#idlecard h2{color:#4a2a0c;text-shadow:none;margin:0 0 6px;font:800 22px/1.2 var(--display,var(--body))} #idlecard p{margin:5px 0} #idlecard a{color:#5a3a18} #idlecard .big{font-size:24px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:6px} #idlecard .big .ic{width:24px;height:24px;fill:#7a4a0c} #idlecard .note{font-size:12.5px;color:#5a3a18;opacity:1}'+
+  '#idlecard .btns button.ad{min-height:34px;margin-top:10px;border-radius:999px;background:none;border:2px dashed #7a4a0c;color:#5a3a18;box-shadow:none;text-shadow:none;font-size:13.5px}'+
+  '#idlecard .btns{display:flex;flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:12px} #idlecard .btns button{min-height:44px;flex:1 1 100%} #idlecard .btns button.perk{flex:1 1 40%}'+
+  '@media (max-height:540px){ #idlecard .box{padding:10px 16px} #idlecard h2{font-size:19px;margin-bottom:2px} #idlecard .big{font-size:20px} #idlecard .btns{margin-top:8px;gap:6px} #idlecard .btns button{min-height:38px} #idlecard p{margin:3px 0} }'+
+  '@media (max-width:520px){ #idlebar #iu-w .eta{display:none} #i-tricks{font-size:11px;padding:2px 7px} #idlebar .up b{font-size:11.5px} #idlebar .up small{font-size:9.5px} #idlebar .up .mile{display:none} #idlebar .up{min-height:68px} #i-rate{font-size:11px;padding:2px 7px} #i-guide{font-size:16px;padding:8px 16px;bottom:10px} #i-goal{font-size:12px} }'+
+  /* wide screens: the dam sits at the foot of the scene, so the upgrades go down the right-hand side and the instruction to the top */
+  '@media (min-aspect-ratio:5/4){ body.idle #main{grid-template-columns:minmax(0,1fr) auto!important;grid-template-rows:minmax(0,1fr)!important} #idlebar{border-top:0;border-left:3px solid #1a0e05;box-shadow:-4px 0 12px rgba(0,0,0,.45);padding:8px;width:clamp(150px,17vw,210px);grid-column:2;grid-row:1} #idlebar:not([hidden]){display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start} #idlebar .foot{display:contents} #idlebar .foot #iu-w{width:100%;flex:0 0 auto;margin:0 0 8px} #i-boost{order:3;margin-top:auto;white-space:normal;font-size:13px;line-height:1.15;padding:4px 6px} #idlebar .row,#idlebar.many .row{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:8px} #idlebar #iu-w{flex-direction:column;gap:1px;min-height:64px;margin-bottom:8px} #idlebar .up{flex:0 0 auto;max-width:none;min-height:86px} #idlebar.many .row{flex-wrap:nowrap;gap:6px} #idlebar.many .up{flex:0 0 auto;min-height:64px} #scene{grid-column:1;grid-row:1} #i-guide{bottom:auto;top:112px} }'+
+  '@media (min-aspect-ratio:5/4) and (max-height:520px){ #idlebar .up,#idlebar.many .up,#idlebar #iu-w{min-height:0;padding:3px 4px} #idlebar #iu-w{margin-bottom:4px} #idlebar .up .mile{display:none} #idlebar .row,#idlebar.many .row{gap:4px} #idlebar .up b{font-size:12.5px} #idlebar .up small{font-size:10.5px} #idlebar .up .cost{font-size:12.5px} #i-guide{font-size:16px;padding:6px 16px;top:96px} }'+
+  '@media (min-aspect-ratio:5/4) and (max-height:430px){ #idlebar{width:clamp(230px,30vw,280px);padding:5px} #idlebar .row,#idlebar.many .row{display:grid;grid-template-columns:1fr 1fr;gap:4px} #idlebar #iu-w{flex-direction:row;gap:8px;min-height:34px} #idlebar .up small{font-size:10px} }';
+function build(){ document.body.classList.add('idle');
+  const st=document.createElement('style'); st.textContent=CSS; document.head.appendChild(st);
+  const hd=document.querySelector('header'), mk=(tag,id,cls)=>{ const e=document.createElement(tag); e.id=id; if(cls)e.className=cls; return e; };
+  hd.appendChild(mk('div','i-logs','stat i-stat')); hd.appendChild(mk('div','i-rate','stat i-stat')); const ac=mk('div','i-acorns','stat i-stat'); ac.hidden=true; ac.onclick=()=>{ if(!cardUp&&!adUp())clanCard(false); }; hd.appendChild(ac);
+  const tk=mk('div','i-tricks','stat i-stat'); tk.hidden=true; tk.style.cursor='pointer'; tk.style.pointerEvents='auto'; tk.onclick=()=>{ if(!cardUp&&!adUp())tricksCard(); }; hd.appendChild(tk);
+  const mn=mk('button','i-menu','small'); mn.title='Settings'; mn.textContent='⚙'; mn.onclick=()=>{ if(!cardUp&&!adUp())settingsCard(); }; hd.appendChild(mn);
+  const bar=mk('div','idlebar');
+  bar.innerHTML='<div class="foot"><button class="up" id="iu-w"><b>Build wall</b><span class="cost"></span><small class="eta"></small></button></div><div class="row">'+ORDER.map(k=>'<button class="up" id="iu-'+k+'" hidden><b>'+UP[k].name+'<i class="lv"></i></b><small></small><span class="mile"></span><span class="cost"></span></button>').join('')+'</div>';
+  el('main').appendChild(bar); el('iu-w').onclick=()=>buildWall();
+  for(const k of ORDER){ const b=el('iu-'+k); let rep=0, held=false; const stop=()=>{ clearInterval(rep); rep=0; };   // hold to keep buying
+    b.addEventListener('pointerdown',e=>{ held=false; stop(); const t0=performance.now(); rep=setInterval(()=>{ if(performance.now()-t0>420){ held=true; if(!buy(k))stop(); } },110); });
+    for(const ev of ['pointerup','pointerleave','pointercancel'])b.addEventListener(ev,stop);
+    b.onclick=()=>{ if(held){ held=false; return; } buy(k); }; }
+  const sc=el('scene'); for(const [tagN,id] of [['div','i-gold'],['div','i-guide'],['div','i-point'],['div','i-toast'],['button','i-boost']]){ const e=mk(tagN,id,id==='i-boost'?'small':''); e.hidden=true; sc.appendChild(e); }
+  el('i-boost').onclick=boost; bar.querySelector('.foot').appendChild(el('i-boost'));
+  const lk=mk('button','i-leak'); lk.hidden=true; lk.innerHTML='💧<small>Leak!</small>'; lk.onclick=e=>{ e.stopPropagation(); patchLeak(); }; sc.appendChild(lk);
+  const c=mk('div','idlecard'); c.hidden=true; sc.appendChild(c);
+  // a click on the scene is a chop; the colony game's own canvas handler never sees it
+  sc.addEventListener('click',e=>{ if(e.target!==cv)return; e.stopPropagation(); if(typeof window.__cvClicks==='number')window.__cvClicks++;   /* the test kit's count of clicks that reached the game */ const r=cv.getBoundingClientRect(); tap(e.clientX-r.left,e.clientY-r.top); },true);
+  // the colony game's keys (pause, speed, camera, panels) do nothing here
+  window.addEventListener('keydown',e=>{ if(e.target&&/INPUT|TEXTAREA/.test(e.target.tagName))return; e.stopImmediatePropagation(); if(e.key==='Escape'&&cardUp&&!g.complete)closeCard(); },true);
+}
+function paintNumbers(){ if(!g||!g.idle)return; const S=I();
+  goalTick();
+  el('i-logs').innerHTML=ico('wood')+' '+fmtN(S.logs);
+  el('i-rate').innerHTML='+'+fmtN(crewRate()*boostX())+'/s'+(boostOn()?' <small>2×</small>':'');
+  el('i-rate').hidden=S.c<2&&!boostOn();
+  const ac=el('i-acorns'), acNow=E.acornsFor(g.river+(g.complete?1:0)); ac.hidden=!(S.acorns>0||acNow>0); if(!ac.hidden)ac.textContent=acNow>0?'🌰 New clan +'+acNow+(S.acorns>0?' ('+S.acorns+')':''):'🌰 '+S.acorns; ac.classList.toggle('call',acNow>0);
+  { const tk=el('i-tricks'), n=Object.keys(S.pk||{}).reduce((a,k)=>a+(PERKS[k]?S.pk[k]:0),0); tk.hidden=!n; if(n)tk.textContent='✦ '+n+(n===1?' trick':' tricks'); }
+  if(!cardUp&&!g.complete&&el('i-toast').hidden){ if(!ac.hidden&&!S.acTold&&acNow>0){ S.acTold=1; toast('🌰 You can found a new clan now. '+TAPW+' the acorn to see why.',6000); }
+    else if(!S.awayTold&&!(S.runs>0)&&S.secs>75&&S.c>=3){ S.awayTold=1; toast('Your beavers keep hauling while you are away. Come back to a pile of logs!',6000); } }
+  for(const k of ORDER){ const b=el('iu-'+k), c=UP[k].cost(); b.classList.toggle('can',S.logs>=c); b.querySelector('.cost').innerHTML=isFinite(c)?ico('wood')+fmtN(Math.ceil(c)):'Max'; }
+  const bb=el('i-boost'); bb.hidden=(g.river<1&&S.secs<90&&!(S.runs>0))||cardUp||g.complete||(!boostOn()&&!canAd()); if(boostOn()){ bb.disabled=true; bb.textContent='2× '+fmtT((S.boostUntil-Date.now())/1000); } else { bb.disabled=false; bb.innerHTML='▶ 2× speed<small style="display:block;font-size:10px;opacity:.75">advert</small>'; }
+  if(reveal())uiDirty=true; guide();
+  const w=g.complete||S.filling?null:curWall(), gi=document.querySelector('#gauge .track>i'), wb=el('iu-w');
+  if(w&&gi){ gi.style.width=Math.min(100,S.logs/w.cost*100).toFixed(1)+'%'; }
+  wb.classList.toggle('can',!!(w&&S.logs>=w.cost)); wb.disabled=!w; wb.querySelector('.cost').innerHTML=w?ico('wood')+fmtN(Math.ceil(w.cost)):'';
+  { const need=w?w.cost-S.logs:0, r=crewRate()*boostX(), eta=need>0&&r>0?need/r:0; wb.querySelector('.eta').textContent=eta>3&&eta<7200?'ready in '+fmtT(eta):'\u00a0'; }
+  const gp=el('i-goalp'); if(gp){ const G=goalAt(S.goal), p=G.p(S); gp.textContent=p[1]>1&&!G.plain?' ('+fmtN(Math.min(p[0],p[1]))+'/'+fmtN(p[1])+')':''; }
+  if(uiDirty)idleUI(); }
+function idleUI(){ if(!g||!g.idle)return; uiDirty=false; const R=river(), S=I(), done=g.sections.filter(s=>s.progress>=1).length;
+  let lab, pct=0;
+  if(g.complete){ lab=R.name+' is dammed!'; pct=100; }
+  else if(S.filling){ lab='The pond is filling…'; pct=100; }
+  else { const w=curWall(); lab='River '+(g.river+1)+' · '+R.name+' · wall '+(done+1)+' of '+R.width; pct=w?Math.min(100,S.logs/w.cost*100):0; }
+  const G=goalAt(S.goal);
+  el('dambar').innerHTML='<div id="gauge"><div class="lab" style="justify-content:center"><span>'+lab+'</span></div><div class="track"><i'+(g.complete||S.filling?' class="hold"':'')+' style="width:'+pct.toFixed(1)+'%"></i></div></div>'+
+    '<div id="i-goal"><div class="gt"><small>Goal</small>'+G.t()+'<span id="i-goalp"></span></div><div class="gr">'+ico('wood')+'+'+fmtN(goalR())+'</div></div>';
+  reveal(); let any=false; for(const k of ORDER){ const b=el('iu-'+k), u=UP[k], on=!!(S.un&&S.un[k]); b.hidden=false; b.classList.toggle('lock',!on); any=any||on; b.querySelector('small').textContent=u.eff(); b.querySelector('.mile').textContent=u.mile(); b.querySelector('.lv').textContent=u.lvl()>(k==='c'?1:0)?(k==='c'?'×'+u.lvl():'Lv '+u.lvl()):''; }
+  el('idlebar').classList.toggle('many',ORDER.filter(k=>S.un&&S.un[k]).length>4);
+  el('iu-w').querySelector('b').textContent=g.complete||S.filling?'Dam built!':'Build wall '+(done+1)+'/'+R.width;
+  const many=ORDER.filter(k=>S.un&&S.un[k]).length>4; if(many!==idleUI.many){ idleUI.many=many; try{ resize(); }catch(e){} }
+}
+
+// ---------- take over
+function afterLoad(){ if(cardUp)closeCard(); seasonNow(); syncCrew(); goldReset(); if(g.complete){ marchGone=true; winAt=performance.now()-5000; winCardAt=performance.now()+300; } else offline(); g.speed=1; uiDirty=true; dirty=true; }
+function goldReset(){ gold.i=-1; gold.next=0; for(const k in hits)delete hits[k]; }
+function boot(){
+  build();
+  simDay=function(){}; stallTick=function(){}; autoBuildWanted=function(){ return false; }; catchUp=function(){ return null; }; dailyGift=function(){};
+  try{ drawLadderHud=function(){}; drawMarchBanner=function(){}; }catch(e){} renderUI=function(){ uiDirty=true; }; renderHeader=function(){}; tickCounter=idleTick; save=idleSave; nextRiver=idleNext;
+  quitScreen=function(){ try{ return cardUp?(g.complete?'win':'card'):I().filling||g.complete?'fill':'chop'; }catch(e){ return 'x'; } };
+  const newGame0=newGame; newGame=function(){ newGame0(); initIdle(); seasonNow(); siteAt=0; curWall(true); goldReset(); g.speed=1; uiDirty=true; dirty=true; fresh=true; };   // the first wall is over half built: a win in the first few chops
+  load=function(){ const ok=idleLoad(); if(ok)afterLoad(); return ok; };
+  try{ awayReport=null; loadNote=''; lvlQueue.length=0; lvlSplash=null; askBox=null; showSettings=false; popupTab=null; const ov=el('overlay'); if(ov)ov.hidden=true; const pp=el('popup'); if(pp)pp.hidden=true; el('app').classList.remove('focus'); }catch(e){}
+  let fresh=false; if(!load())newGame();
+  try{ resize(); }catch(e){}
+  tele('start',{fresh:fresh?1:0});
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden)idleSave(); else { clock=0; offline(); } });
+  window.addEventListener('pagehide',idleSave);
+  window.__idle={leak,patchLeak,E,I,crewRate,tapValue,tap,buy,buildWall,curWall,wallXY,PERKS,idleNext,doWork,give,gold,guideTree,treeBox,newClan,clanCard,settingsCard,card:()=>cardUp,goalAt,KEY};
+}
+boot();
+})();
 </script>
